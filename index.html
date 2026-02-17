@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Солнечный Сад</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <style>
+        body {
+            margin: 0;
+            padding: 16px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            font-family: Arial, sans-serif;
+            min-height: 100vh;
+        }
+        .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 20px;
+        }
+        .balance {
+            background: rgba(255,255,255,0.2);
+            padding: 10px 20px;
+            border-radius: 30px;
+            font-size: 20px;
+        }
+        .tabs {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+        .tab {
+            flex: 1;
+            padding: 15px;
+            background: rgba(255,255,255,0.1);
+            border: none;
+            border-radius: 30px;
+            color: white;
+            font-size: 16px;
+            cursor: pointer;
+        }
+        .tab.active {
+            background: rgba(255,255,255,0.3);
+        }
+        .garden {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+        .cell {
+            aspect-ratio: 1;
+            background: rgba(255,255,255,0.1);
+            border-radius: 20px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 30px;
+            cursor: pointer;
+            border: 2px solid rgba(255,255,255,0.2);
+        }
+        .cell.ready {
+            background: rgba(76,175,80,0.3);
+            border-color: #4CAF50;
+        }
+        .shop-item {
+            background: rgba(255,255,255,0.1);
+            border-radius: 20px;
+            padding: 15px;
+            margin-bottom: 10px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            cursor: pointer;
+        }
+        .shop-item:active {
+            transform: scale(0.98);
+        }
+        .notification {
+            position: fixed;
+            bottom: 20px;
+            left: 16px;
+            right: 16px;
+            background: #4CAF50;
+            color: white;
+            padding: 15px;
+            border-radius: 30px;
+            text-align: center;
+            display: none;
+            z-index: 1000;
+        }
+        .error {
+            color: #ff6b6b;
+            text-align: center;
+            padding: 20px;
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <div class="balance">
+            <span>🪙</span>
+            <span id="balance">0</span>
+        </div>
+        <div>Уровень <span id="level">1</span></div>
+    </div>
+
+    <div class="tabs">
+        <button class="tab active" onclick="switchTab('garden')">🌱 Сад</button>
+        <button class="tab" onclick="switchTab('shop')">🏪 Магазин</button>
+        <button class="tab" onclick="switchTab('achievements')">🏆 Достижения</button>
+    </div>
+
+    <div id="garden-tab">
+        <div class="garden" id="garden"></div>
+    </div>
+
+    <div id="shop-tab" style="display: none;">
+        <div id="shop-items"></div>
+    </div>
+
+    <div id="achievements-tab" style="display: none;">
+        <div id="achievements-list"></div>
+    </div>
+
+    <div id="notification" class="notification"></div>
+
+    <script>
+        const tg = window.Telegram.WebApp;
+        tg.expand();
+
+        let state = {
+            userId: null,
+            coins: 0,
+            level: 1,
+            plants: [],
+            shop: [],
+            achievements: [],
+            selectedCell: null
+        };
+
+        async function loadData() {
+            try {
+                const user = tg.initDataUnsafe.user;
+                
+                // Если нет пользователя Telegram (открыто в браузере)
+                if (!user) {
+                    console.log('Режим разработки - используем тестового пользователя');
+                    // Создаем тестового пользователя для локального тестирования
+                    const testUser = { id: 123456789 };
+                    
+                    const response = await fetch('/api/user', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ telegramId: testUser.id })
+                    });
+
+                    if (!response.ok) {
+                        throw new Error(`HTTP ошибка: ${response.status}`);
+                    }
+
+                    const data = await response.json();
+                    console.log('Данные загружены:', data);
+
+                    state.userId = data.id;
+                    state.coins = data.coins;
+                    state.level = data.level;
+                    state.plants = data.plants;
+                    state.shop = data.shop;
+                    state.achievements = data.achievements;
+
+                    updateUI();
+                    return;
+                }
+
+                console.log('Загружаем данные для пользователя Telegram:', user.id);
+
+                const response = await fetch('/api/user', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ telegramId: user.id })
+                });
+
+                if (!response.ok) {
+                    throw new Error(`HTTP ошибка: ${response.status}`);
+                }
+
+                const data = await response.json();
+                console.log('Данные загружены:', data);
+
+                if (data.error) {
+                    showNotification('Ошибка: ' + data.error);
+                    return;
+                }
+
+                state.userId = data.id;
+                state.coins = data.coins;
+                state.level = data.level;
+                state.plants = data.plants;
+                state.shop = data.shop;
+                state.achievements = data.achievements;
+
+                updateUI();
+
+            } catch (error) {
+                console.error('Ошибка загрузки:', error);
+                showNotification('Ошибка подключения к серверу. Проверь, запущен ли bot.py!');
+                
+                // Показываем ошибку на экране
+                document.body.innerHTML += `<div class="error">❌ Ошибка: ${error.message}<br>Убедись что сервер запущен!</div>`;
+            }
+        }
+
+        function updateUI() {
+            document.getElementById('balance').textContent = state.coins;
+            document.getElementById('level').textContent = state.level;
+            renderGarden();
+            renderShop();
+            renderAchievements();
+        }
+
+        function renderGarden() {
+            const garden = document.getElementById('garden');
+            garden.innerHTML = '';
+
+            // Создаем все 16 клеток
+            for (let i = 0; i < 16; i++) {
+                const plant = state.plants.find(p => p.cell_index === i);
+                const cell = document.createElement('div');
+                cell.className = 'cell';
+
+                if (plant && plant.plant_id) {
+                    const now = Date.now() / 1000;
+                    const harvestTime = plant.harvest_time ? new Date(plant.harvest_time).getTime() / 1000 : 0;
+
+                    if (now >= harvestTime) {
+                        cell.classList.add('ready');
+                        cell.innerHTML = '✨';
+                        cell.onclick = () => harvest(plant.id);
+                    } else {
+                        cell.innerHTML = '🌱';
+                    }
+                } else {
+                    cell.innerHTML = '➕';
+                    cell.onclick = () => selectCell(i);
+                }
+
+                garden.appendChild(cell);
+            }
+        }
+
+        function renderShop() {
+            const shop = document.getElementById('shop-items');
+            shop.innerHTML = '';
+
+            state.shop.forEach(item => {
+                const itemDiv = document.createElement('div');
+                itemDiv.className = 'shop-item';
+                itemDiv.innerHTML = `
+                    <div style="display: flex; align-items: center; gap: 10px;">
+                        <span style="font-size: 40px;">${item.emoji}</span>
+                        <div>
+                            <div>${item.name}</div>
+                            <div style="font-size: 12px;">⏱ ${item.grow_time}с | 🎁 ${item.reward} 🪙</div>
+                        </div>
+                    </div>
+                    <div style="background: rgba(255,255,255,0.2); padding: 10px 15px; border-radius: 30px;">
+                        ${item.price} 🪙
+                    </div>
+                `;
+                itemDiv.onclick = () => buyItem(item.id);
+                shop.appendChild(itemDiv);
+            });
+        }
+
+        function renderAchievements() {
+            const achievements = document.getElementById('achievements-list');
+            achievements.innerHTML = '';
+
+            state.achievements.forEach(ach => {
+                const achDiv = document.createElement('div');
+                achDiv.className = 'shop-item';
+                achDiv.innerHTML = `
+                    <div style="display: flex; align-items: center; gap: 10px;">
+                        <span style="font-size: 40px;">${ach.emoji}</span>
+                        <div>
+                            <div>${ach.name}</div>
+                            <div style="font-size: 12px;">${ach.description}</div>
+                            <div>${ach.progress}/${ach.max}</div>
+                        </div>
+                    </div>
+                    <div style="background: rgba(255,255,255,0.2); padding: 10px 15px; border-radius: 30px;">
+                        ${ach.reward} 🪙
+                    </div>
+                `;
+                achievements.appendChild(achDiv);
+            });
+        }
+
+        function selectCell(index) {
+            state.selectedCell = index;
+            showNotification('Выбери растение в магазине');
+            switchTab('shop');
+        }
+
+        async function buyItem(itemId) {
+            if (state.selectedCell === null) {
+                showNotification('Сначала выбери клетку в саду');
+                return;
+            }
+
+            const user = tg.initDataUnsafe.user || { id: 123456789 };
+            
+            const response = await fetch('/api/plant', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    telegramId: user.id,
+                    plantId: itemId,
+                    cellIndex: state.selectedCell
+                })
+            });
+
+            const data = await response.json();
+
+            if (data.success) {
+                showNotification('🌱 Растение посажено!');
+                state.selectedCell = null;
+                loadData();
+            } else {
+                showNotification('Ошибка: ' + (data.error || 'Неизвестная ошибка'));
+            }
+        }
+
+        async function harvest(plantId) {
+            const user = tg.initDataUnsafe.user || { id: 123456789 };
+            
+            const response = await fetch('/api/harvest', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ plantId: plantId })
+            });
+
+            const data = await response.json();
+
+            if (data.success) {
+                showNotification(`🎉 Собрано ${data.reward} монет!`);
+                loadData();
+            }
+        }
+
+        function switchTab(tab) {
+            document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+            document.querySelectorAll('[id$="-tab"]').forEach(t => t.style.display = 'none');
+
+            event.target.classList.add('active');
+            document.getElementById(tab + '-tab').style.display = 'block';
+        }
+
+        function showNotification(msg) {
+            const notif = document.getElementById('notification');
+            notif.textContent = msg;
+            notif.style.display = 'block';
+            setTimeout(() => notif.style.display = 'none', 2000);
+        }
+
+        // Загружаем данные при старте
+        loadData();
+        
+        // Обновляем каждые 5 секунд
+        setInterval(loadData, 5000);
+        
+        // Обновляем сад каждую секунду (для таймеров)
+        setInterval(renderGarden, 1000);
+    </script>
+</body>
+</html>
